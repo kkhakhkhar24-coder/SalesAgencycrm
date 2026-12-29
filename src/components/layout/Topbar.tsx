@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { SessionPayload } from "@/lib/auth";
+import { usePreferences } from "@/components/providers/AppPreferencesProvider";
 import { ROLE_LABELS, type RoleName } from "@/lib/permissions";
 
 export function Topbar({
@@ -25,6 +26,7 @@ export function Topbar({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { t } = usePreferences();
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
@@ -96,20 +98,20 @@ export function Topbar({
             <div className="absolute right-0 mt-2 w-72 rounded-xl border border-slate-200 bg-white shadow-lg p-3 z-40">
               <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
                 <span className="text-xs font-semibold text-slate-900">
-                  ERP Notifications
+                  {t("notifications")}
                 </span>
                 <Link
-                  href="/inventory"
+                  href="/sales"
                   onClick={() => setNotifOpen(false)}
                   className="text-[11px] text-blue-600 hover:underline"
                 >
-                  Check stock
+                  {t("viewSales")}
                 </Link>
               </div>
               <div className="flex items-start gap-2.5 text-xs text-slate-600 py-1.5">
                 <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
                 <span>
-                  Review Inventory &amp; Dashboard for real-time low stock alerts and pending dues.
+                  {t("notifText")}
                 </span>
               </div>
             </div>
@@ -147,22 +149,14 @@ export function Topbar({
                 className="flex items-center gap-2 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50"
               >
                 <Settings className="h-3.5 w-3.5" />
-                Business Settings
-              </Link>
-              <Link
-                href="/users"
-                onClick={() => setProfileOpen(false)}
-                className="flex items-center gap-2 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50"
-              >
-                <User className="h-3.5 w-3.5" />
-                Users &amp; Roles
+                {t("settings")}
               </Link>
               <button
                 onClick={handleLogout}
                 className="w-full flex items-center gap-2 px-3 py-2 text-xs text-red-600 hover:bg-red-50 cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                Sign Out
+                {t("logout")}
               </button>
             </div>
           )}

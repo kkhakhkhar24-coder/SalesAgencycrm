@@ -3,65 +3,86 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Plus, Trash2, ArrowLeft } from "lucide-react";
+import { Plus, Trash2, ArrowLeft, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input, Label, Select, Textarea } from "@/components/ui/input";
+import { Input, Label, Select } from "@/components/ui/input";
+import { LocalizedDatePicker } from "@/components/ui/date-picker";
 import { PageHeader, LoadingState } from "@/components/shared/page-helpers";
+import { usePreferences } from "@/components/providers/AppPreferencesProvider";
+import { getCached, setCached, invalidateCache } from "@/lib/utils/clientCache";
 import { calculateLineItem, calculateDocumentTotals, formatINR } from "@/lib/calculations/money";
+import { printBill } from "@/lib/utils/printBill";
 
 interface Line {
   productId: string;
   quantity: number;
+  qtyInput: string;
   rate: number;
+  rateInput: string;
   discountPercent: number;
   taxRate: number;
   cessRate: number;
 }
 
 export default function NewSalePage() {
+  const { t, localize, formatMoney, formatDigits, language } = usePreferences();
   const router = useRouter();
-  const [customers, setCustomers] = useState<any[]>([]);
-  const [products, setProducts] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedProds = getCached<any[]>("products:all") || [];
+  const [products, setProducts] = useState<any[]>(cachedProds);
+  const [loading, setLoading] = useState(cachedProds.length === 0);
   const [saving, setSaving] = useState(false);
 
-  const [customerId, setCustomerId] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
-  const [dueDate, setDueDate] = useState("");
-  const [isInterState, setIsInterState] = useState(false);
-  const [paidAmount, setPaidAmount] = useState("0");
   const [paymentMethod, setPaymentMethod] = useState("CASH");
-  const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<Line[]>([]);
+  const [lines, setLines] = useState<Line[]>(() => {
+    const p = cachedProds[0];
+    if (!p) return [];
+    const initRate = p.wholesalePrice > 0 ? Number(p.wholesalePrice) : 1;
+    return [
+      {
+        productId: p._id,
+        quantity: 1,
+        qtyInput: "1",
+        rate: initRate,
+        rateInput: String(initRate),
+        discountPercent: 0,
+        taxRate: 0,
+        cessRate: 0,
+      },
+    ];
+  });
 
   useEffect(() => {
     async function load() {
       try {
-        const [cRes, pRes] = await Promise.all([
-          fetch("/api/customers?limit=200"),
-          fetch("/api/products?limit=200"),
-        ]);
-        const [cData, pData] = await Promise.all([cRes.json(), pRes.json()]);
-        setCustomers(cData.items || []);
-        setProducts(pData.items || []);
-        if (cData.items?.[0]) setCustomerId(cData.items[0]._id);
-        if (pData.items?.[0]) {
-          const p = pData.items[0];
-          setLines([
-            {
-              productId: p._id,
-              quantity: 1,
-              rate: p.wholesalePrice || 0,
-              discountPercent: 0,
-              taxRate: p.taxRate || 0,
-              cessRate: p.cessRate || 0,
-            },
-          ]);
+        const pRes = await fetch("/api/products?limit=200");
+        const pData = await pRes.json();
+        const nextProds = pData.items || [];
+        setProducts(nextProds);
+        setCached("products:all", nextProds);
+        if (nextProds[0]) {
+          setLines((prev) => {
+            if (prev.length > 0) return prev;
+            const p = nextProds[0];
+            const initRate = p.wholesalePrice > 0 ? Number(p.wholesalePrice) : 1;
+            return [
+              {
+                productId: p._id,
+                quantity: 1,
+                qtyInput: "1",
+                rate: initRate,
+                rateInput: String(initRate),
+                discountPercent: 0,
+                taxRate: 0,
+                cessRate: 0,
+              },
+            ];
+          });
         }
       } catch {
-        toast.error("Failed to load customers/products");
+        toast.error("Failed to load products");
       } finally {
         setLoading(false);
       }
@@ -72,15 +93,18 @@ export default function NewSalePage() {
   function addLine() {
     const p = products[0];
     if (!p) return;
+    const initRate = p.wholesalePrice > 0 ? Number(p.wholesalePrice) : 1;
     setLines([
       ...lines,
       {
         productId: p._id,
         quantity: 1,
-        rate: p.wholesalePrice || 0,
+        qtyInput: "1",
+        rate: initRate,
+        rateInput: String(initRate),
         discountPercent: 0,
-        taxRate: p.taxRate || 0,
-        cessRate: p.cessRate || 0,
+        taxRate: 0,
+        cessRate: 0,
       },
     ]);
   }
@@ -93,9 +117,11 @@ export default function NewSalePage() {
         if (patch.productId) {
           const p = products.find((x) => x._id === patch.productId);
           if (p) {
-            next.rate = p.wholesalePrice || 0;
-            next.taxRate = p.taxRate || 0;
-            next.cessRate = p.cessRate || 0;
+            const initRate = p.wholesalePrice > 0 ? Number(p.wholesalePrice) : 1;
+            next.rate = initRate;
+            next.rateInput = String(initRate);
+            next.taxRate = 0;
+            next.cessRate = 0;
           }
         }
         return next;
@@ -103,36 +129,74 @@ export default function NewSalePage() {
     );
   }
 
-  const calcs = lines.map((l) => calculateLineItem(l, isInterState));
-  const totals = calculateDocumentTotals(calcs);
-  const dueAmount = Math.max(0, totals.grandTotal - Number(paidAmount || 0));
+  const calcs = lines.map((l) => calculateLineItem(l, false));
+  const totals = calculateDocumentTotals(calcs, 0, false);
+
+  function validateForm(): boolean {
+    if (!invoiceDate || !paymentMethod || lines.length === 0) {
+      toast.error("Please fill all fields before proceeding.");
+      return false;
+    }
+    const invalidLine = lines.some(
+      (l) =>
+        !l.productId ||
+        !l.qtyInput ||
+        !Number.isInteger(l.quantity) ||
+        l.quantity < 1 ||
+        !l.rateInput ||
+        !Number.isFinite(l.rate) ||
+        l.rate <= 0
+    );
+    if (invalidLine) {
+      toast.error("Please fill all fields (Product, Qty >= 1, and Rate > 0) before proceeding.");
+      return false;
+    }
+    return true;
+  }
+
+  function handlePrintBill() {
+    if (!validateForm()) return;
+    printBill({
+      date: invoiceDate,
+      paymentMethod,
+      grandTotal: totals.grandTotal,
+      language,
+      items: lines.map((l, idx) => {
+        const prod = products.find((p) => p._id === l.productId);
+        return {
+          productName: localize(prod?.name) || "Product",
+          quantity: l.quantity,
+          rate: l.rate,
+          total: calcs[idx]?.total || 0,
+        };
+      }),
+    });
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!customerId || lines.length === 0) {
-      toast.error("Select a customer and add at least one item.");
-      return;
-    }
+    if (!validateForm()) return;
     setSaving(true);
     try {
       const res = await fetch("/api/sales", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          customerId,
+          customerId: null,
           invoiceDate,
-          dueDate: dueDate || null,
-          isInterState,
-          paidAmount: Number(paidAmount || 0),
+          dueDate: null,
+          isInterState: false,
+          paidAmount: 0,
           paymentMethod,
-          notes,
           items: lines,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to create sale");
-      toast.success(`Draft invoice ${data.item.invoiceNumber} created`);
-      router.push(`/sales/${data.item._id}`);
+      toast.success("Sales invoice saved");
+      invalidateCache("sales:");
+      invalidateCache("dashboard");
+      router.push("/sales");
     } catch (err: any) {
       toast.error(err.message);
     } finally {
@@ -145,73 +209,41 @@ export default function NewSalePage() {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <PageHeader
-        title="New Sales Invoice"
-        description="Automatic wholesale pricing, GST (CGST/SGST or IGST), and compensation cess calculation."
+        title={t("newSalesInvoiceTitle")}
+        description={t("newSalesInvoiceDesc")}
         actions={
           <Link href="/sales">
             <Button type="button" variant="outline">
-              <ArrowLeft className="h-4 w-4" /> Back
+              <ArrowLeft className="h-4 w-4" /> {t("back")}
             </Button>
           </Link>
         }
       />
 
       <Card>
-        <CardContent className="p-5 grid grid-cols-1 sm:grid-cols-4 gap-4">
-          <div>
-            <Label>Customer *</Label>
-            <Select required value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-              <option value="">Select Customer</option>
-              {customers.map((c) => (
-                <option key={c._id} value={c._id}>
-                  {c.shopName} ({c.name})
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div>
-            <Label>Invoice Date</Label>
-            <Input
-              type="date"
-              value={invoiceDate}
-              onChange={(e) => setInvoiceDate(e.target.value)}
-            />
-          </div>
-          <div>
-            <Label>Due Date (optional)</Label>
-            <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-          </div>
-          <div className="flex items-end pb-2">
-            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isInterState}
-                onChange={(e) => setIsInterState(e.target.checked)}
-              />
-              Inter-State Supply (IGST)
-            </label>
+        <CardContent className="p-5">
+          <div className="max-w-xs">
+            <Label>{t("date")}</Label>
+            <LocalizedDatePicker value={invoiceDate} onChange={setInvoiceDate} />
           </div>
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>Invoice Line Items</CardTitle>
+          <CardTitle>{t("invoiceLineItems")}</CardTitle>
           <Button type="button" size="sm" variant="outline" onClick={addLine}>
-            <Plus className="h-3.5 w-3.5" /> Add Product
+            <Plus className="h-3.5 w-3.5" /> {t("addProduct")}
           </Button>
         </CardHeader>
         <CardContent className="p-0 overflow-x-auto">
-          <table className="w-full text-xs">
+          <table className="w-full min-w-[560px] text-xs">
             <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-y border-slate-100">
               <tr>
-                <th className="px-3 py-2.5 text-left min-w-[230px]">Product (Stock)</th>
-                <th className="px-2 py-2.5 w-20">Qty</th>
-                <th className="px-2 py-2.5 w-24">Rate (INR)</th>
-                <th className="px-2 py-2.5 w-20">Disc %</th>
-                <th className="px-2 py-2.5 w-20">GST %</th>
-                <th className="px-2 py-2.5 w-20">Cess %</th>
-                <th className="px-3 py-2.5 text-right w-28">Total</th>
+                <th className="px-3 py-2.5 text-left min-w-[230px]">{t("products")}</th>
+                <th className="px-2 py-2.5 w-24">{t("qty")}</th>
+                <th className="px-2 py-2.5 w-28">{t("rateInr")}</th>
+                <th className="px-3 py-2.5 text-right w-28">{t("total")}</th>
                 <th className="px-2 py-2.5 w-10"></th>
               </tr>
             </thead>
@@ -225,59 +257,62 @@ export default function NewSalePage() {
                     >
                       {products.map((p) => (
                         <option key={p._id} value={p._id}>
-                          {p.name} ({p.currentStock} {p.unitName})
+                          {localize(p.name)}
                         </option>
                       ))}
                     </Select>
                   </td>
                   <td className="px-2 py-2">
                     <Input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      value={line.quantity}
-                      onChange={(e) => updateLine(idx, { quantity: Number(e.target.value) })}
+                      type="text"
+                      inputMode="numeric"
+                      value={formatDigits(line.qtyInput)}
+                      onChange={(e) => {
+                        const normalized = e.target.value.replace(/[૦-૯]/g, (d) =>
+                          String("૦૧૨૩૪૫૬૭૮૯".indexOf(d))
+                        );
+                        const digits = normalized.replace(/[^0-9]/g, "");
+                        if (digits === "") {
+                          updateLine(idx, { qtyInput: "", quantity: 0 });
+                          return;
+                        }
+                        const num = parseInt(digits, 10);
+                        updateLine(idx, {
+                          qtyInput: num === 0 ? "1" : String(num),
+                          quantity: num < 1 ? 1 : num,
+                        });
+                      }}
+                      onBlur={() => {
+                        if (!line.qtyInput || line.quantity < 1) {
+                          updateLine(idx, { qtyInput: "1", quantity: 1 });
+                        }
+                      }}
                     />
                   </td>
                   <td className="px-2 py-2">
                     <Input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={line.rate}
-                      onChange={(e) => updateLine(idx, { rate: Number(e.target.value) })}
-                    />
-                  </td>
-                  <td className="px-2 py-2">
-                    <Input
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.1"
-                      value={line.discountPercent}
-                      onChange={(e) => updateLine(idx, { discountPercent: Number(e.target.value) })}
-                    />
-                  </td>
-                  <td className="px-2 py-2">
-                    <Input
-                      type="number"
-                      min="0"
-                      max="100"
-                      value={line.taxRate}
-                      onChange={(e) => updateLine(idx, { taxRate: Number(e.target.value) })}
-                    />
-                  </td>
-                  <td className="px-2 py-2">
-                    <Input
-                      type="number"
-                      min="0"
-                      max="300"
-                      value={line.cessRate}
-                      onChange={(e) => updateLine(idx, { cessRate: Number(e.target.value) })}
+                      type="text"
+                      inputMode="decimal"
+                      required
+                      value={formatDigits(line.rateInput)}
+                      onChange={(e) => {
+                        const normalized = e.target.value.replace(/[૦-૯]/g, (d) =>
+                          String("૦૧૨૩૪૫૬૭૮૯".indexOf(d))
+                        );
+                        const raw = normalized.replace(/[^0-9.]/g, "");
+                        const parts = raw.split(".");
+                        const clean =
+                          parts.length > 2 ? `${parts[0]}.${parts.slice(1).join("")}` : raw;
+                        const parsed = parseFloat(clean);
+                        updateLine(idx, {
+                          rateInput: clean,
+                          rate: Number.isFinite(parsed) ? parsed : 0,
+                        });
+                      }}
                     />
                   </td>
                   <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                    {formatINR(calcs[idx]?.total || 0)}
+                    {formatMoney(calcs[idx]?.total || 0)}
                   </td>
                   <td className="px-2 py-2">
                     {lines.length > 1 && (
@@ -301,86 +336,33 @@ export default function NewSalePage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
-          <CardContent className="p-5 space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>Paid Amount Now (INR)</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={paidAmount}
-                  onChange={(e) => setPaidAmount(e.target.value)}
-                />
-              </div>
-              <div>
-                <Label>Payment Method</Label>
-                <Select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
-                >
-                  <option value="CASH">Cash</option>
-                  <option value="UPI">UPI</option>
-                  <option value="BANK_TRANSFER">Bank Transfer</option>
-                  <option value="CHEQUE">Cheque</option>
-                </Select>
-              </div>
-            </div>
-            <div>
-              <Label>Invoice Notes</Label>
-              <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <CardContent className="p-5">
+            <div className="max-w-xs">
+              <Label>{t("paymentMethod")}</Label>
+              <Select
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+              >
+                <option value="CASH">{t("cash")}</option>
+                <option value="UPI">{t("upi")}</option>
+              </Select>
             </div>
           </CardContent>
         </Card>
 
         <Card>
           <CardContent className="p-5 space-y-2 text-sm">
-            <div className="flex justify-between text-slate-600">
-              <span>Subtotal</span>
-              <span className="tabular-nums">{formatINR(totals.subtotal)}</span>
+            <div className="flex justify-between font-bold text-base">
+              <span>{t("total")}</span>
+              <span className="tabular-nums">{formatMoney(totals.grandTotal)}</span>
             </div>
-            <div className="flex justify-between text-slate-600">
-              <span>Discount</span>
-              <span className="tabular-nums">- {formatINR(totals.discountTotal)}</span>
-            </div>
-            <div className="flex justify-between text-slate-600">
-              <span>Taxable Value</span>
-              <span className="tabular-nums">{formatINR(totals.taxableTotal)}</span>
-            </div>
-            {isInterState ? (
-              <div className="flex justify-between text-slate-600">
-                <span>IGST</span>
-                <span className="tabular-nums">{formatINR(totals.igstTotal)}</span>
-              </div>
-            ) : (
-              <>
-                <div className="flex justify-between text-slate-600">
-                  <span>CGST</span>
-                  <span className="tabular-nums">{formatINR(totals.cgstTotal)}</span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>SGST</span>
-                  <span className="tabular-nums">{formatINR(totals.sgstTotal)}</span>
-                </div>
-              </>
-            )}
-            {totals.cessTotal > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Compensation Cess</span>
-                <span className="tabular-nums">{formatINR(totals.cessTotal)}</span>
-              </div>
-            )}
-            <div className="flex justify-between font-bold text-base border-t border-slate-200 pt-2">
-              <span>Grand Total</span>
-              <span className="tabular-nums">{formatINR(totals.grandTotal)}</span>
-            </div>
-            <div className="flex justify-between text-amber-700 font-semibold text-xs">
-              <span>Remaining Receivable</span>
-              <span className="tabular-nums">{formatINR(dueAmount)}</span>
-            </div>
-            <div className="pt-3 flex justify-end">
+            <div className="pt-3 flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="outline" size="lg" onClick={handlePrintBill}>
+                <Printer className="h-4 w-4" />
+                {t("printBill")}
+              </Button>
               <Button type="submit" variant="primary" size="lg" disabled={saving}>
-                {saving ? "Saving..." : "Save Draft Invoice"}
+                {saving ? t("saving") : t("saveDraftInvoice")}
               </Button>
             </div>
           </CardContent>

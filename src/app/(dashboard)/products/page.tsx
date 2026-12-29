@@ -1,45 +1,33 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Plus, Pencil, Trash2, Search, Download, AlertTriangle } from "lucide-react";
+import { Plus, Pencil, Trash2, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, Badge } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input, Label, Select, Textarea } from "@/components/ui/input";
+import { Input, Label, Select } from "@/components/ui/input";
 import { Modal, ConfirmDialog } from "@/components/ui/modal";
 import { PageHeader, LoadingState, EmptyState, TableShell } from "@/components/shared/page-helpers";
+import { usePreferences } from "@/components/providers/AppPreferencesProvider";
+import { getCached, setCached, invalidateCache } from "@/lib/utils/clientCache";
 import { formatINR } from "@/lib/calculations/money";
-
-const UNITS = ["Piece", "Packet", "Box", "Bundle", "Carton", "Kilogram", "Gram"];
 
 const EMPTY_FORM = {
   name: "",
-  sku: "",
-  barcode: "",
   categoryId: "",
-  brandId: "",
-  supplierId: "",
-  unitName: "Packet",
-  purchasePrice: "0",
-  wholesalePrice: "0",
+  purchasePrice: "",
+  wholesalePrice: "",
   mrp: "",
-  currentStock: "0",
-  minStock: "10",
-  taxRate: "18",
-  cessRate: "0",
-  hsnCode: "",
-  description: "",
-  complianceNote: "",
-  isRegulated: false,
-  status: "ACTIVE",
+  status: "IN-STOCK",
 };
 
 export default function ProductsPage() {
-  const [items, setItems] = useState<any[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
-  const [brands, setBrands] = useState<any[]>([]);
-  const [suppliers, setSuppliers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { t, localize, formatMoney } = usePreferences();
+  const cachedProducts = getCached<any[]>("products:all") || [];
+  const cachedCats = getCached<any[]>("categories:all") || [];
+  const [items, setItems] = useState<any[]>(cachedProducts);
+  const [categories, setCategories] = useState<any[]>(cachedCats);
+  const [loading, setLoading] = useState(cachedProducts.length === 0);
   const [search, setSearch] = useState("");
   const [filterCat, setFilterCat] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
@@ -47,31 +35,32 @@ export default function ProductsPage() {
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
+  const isFirstMount = React.useRef(true);
 
-  async function loadAll() {
-    setLoading(true);
+  async function loadAll(silent = false) {
+    if (!silent && items.length === 0) setLoading(true);
     try {
       const qs = new URLSearchParams();
       if (search) qs.set("q", search);
       if (filterCat) qs.set("categoryId", filterCat);
       qs.set("limit", "100");
 
-      const [pRes, cRes, bRes, sRes] = await Promise.all([
+      const [pRes, cRes] = await Promise.all([
         fetch(`/api/products?${qs.toString()}`),
         fetch("/api/categories"),
-        fetch("/api/brands"),
-        fetch("/api/suppliers"),
       ]);
-      const [pData, cData, bData, sData] = await Promise.all([
+      const [pData, cData] = await Promise.all([
         pRes.json(),
         cRes.json(),
-        bRes.json(),
-        sRes.json(),
       ]);
-      setItems(pData.items || []);
-      setCategories(cData.items || []);
-      setBrands(bData.items || []);
-      setSuppliers(sData.items || []);
+      const nextItems = pData.items || [];
+      const nextCats = cData.items || [];
+      setItems(nextItems);
+      setCategories(nextCats);
+      if (!search && !filterCat) {
+        setCached("products:all", nextItems);
+        setCached("categories:all", nextCats);
+      }
     } catch {
       toast.error("Failed to load products");
     } finally {
@@ -80,8 +69,16 @@ export default function ProductsPage() {
   }
 
   useEffect(() => {
-    loadAll();
-  }, []);
+    if (isFirstMount.current) {
+      isFirstMount.current = false;
+      loadAll(cachedProducts.length > 0);
+      return;
+    }
+    const timer = setTimeout(() => {
+      loadAll(true);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [search, filterCat]);
 
   function openAdd() {
     setEditing(null);
@@ -93,44 +90,45 @@ export default function ProductsPage() {
     setEditing(p);
     setForm({
       name: p.name || "",
-      sku: p.sku || "",
-      barcode: p.barcode || "",
       categoryId: p.categoryId?._id || "",
-      brandId: p.brandId?._id || "",
-      supplierId: p.supplierId?._id || "",
-      unitName: p.unitName || "Packet",
       purchasePrice: String(p.purchasePrice ?? 0),
       wholesalePrice: String(p.wholesalePrice ?? 0),
       mrp: p.mrp != null ? String(p.mrp) : "",
-      currentStock: String(p.currentStock ?? 0),
-      minStock: String(p.minStock ?? 10),
-      taxRate: String(p.taxRate ?? 18),
-      cessRate: String(p.cessRate ?? 0),
-      hsnCode: p.hsnCode || "",
-      description: p.description || "",
-      complianceNote: p.complianceNote || "",
-      isRegulated: Boolean(p.isRegulated),
-      status: p.status || "ACTIVE",
+      status: p.status === "OUT-OF-STOCK" || p.status === "INACTIVE" ? "OUT-OF-STOCK" : "IN-STOCK",
     });
     setModalOpen(true);
   }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    const purchaseNum = Number(form.purchasePrice);
+    const sellNum = Number(form.wholesalePrice);
+    const mrpNum = form.mrp !== "" ? Number(form.mrp) : null;
+
+    if (
+      !form.name.trim() ||
+      !form.categoryId ||
+      !form.purchasePrice ||
+      !Number.isFinite(purchaseNum) ||
+      purchaseNum <= 0 ||
+      !form.wholesalePrice ||
+      !Number.isFinite(sellNum) ||
+      sellNum <= 0 ||
+      (mrpNum !== null && (!Number.isFinite(mrpNum) || mrpNum <= 0))
+    ) {
+      toast.error("Please fill all required fields. Prices must be greater than 0.");
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
-        ...form,
-        purchasePrice: Number(form.purchasePrice),
-        wholesalePrice: Number(form.wholesalePrice),
-        mrp: form.mrp ? Number(form.mrp) : null,
-        currentStock: Number(form.currentStock),
-        minStock: Number(form.minStock),
-        taxRate: Number(form.taxRate),
-        cessRate: Number(form.cessRate),
-        brandId: form.brandId || null,
-        supplierId: form.supplierId || null,
-        barcode: form.barcode || null,
+        name: form.name.trim(),
+        categoryId: form.categoryId,
+        purchasePrice: purchaseNum,
+        wholesalePrice: sellNum,
+        mrp: mrpNum,
+        status: form.status,
       };
       const res = await fetch(editing ? `/api/products/${editing._id}` : "/api/products", {
         method: editing ? "PUT" : "POST",
@@ -140,8 +138,10 @@ export default function ProductsPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save product");
       toast.success(editing ? "Product updated" : "Product created");
+      invalidateCache("products:");
+      invalidateCache("dashboard");
       setModalOpen(false);
-      loadAll();
+      loadAll(true);
     } catch (err: any) {
       toast.error(err.message);
     } finally {
@@ -156,8 +156,10 @@ export default function ProductsPage() {
       const res = await fetch(`/api/products/${deleteTarget._id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Failed to delete product");
       toast.success("Product deleted");
+      invalidateCache("products:");
+      invalidateCache("dashboard");
       setDeleteTarget(null);
-      loadAll();
+      loadAll(true);
     } catch (err: any) {
       toast.error(err.message);
     } finally {
@@ -168,33 +170,22 @@ export default function ProductsPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Products"
-        description="Complete wholesale SKU catalog with GST/Cess configuration, pricing, and stock thresholds."
+        title={t("productsTitle")}
+        description={t("productsDesc")}
         actions={
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              onClick={() => {
-                window.location.href = "/api/reports/export?type=inventory";
-              }}
-            >
-              <Download className="h-4 w-4" />
-              Export Excel
-            </Button>
-            <Button variant="primary" onClick={openAdd}>
-              <Plus className="h-4 w-4" />
-              Add Product
-            </Button>
-          </div>
+          <Button variant="primary" onClick={openAdd}>
+            <Plus className="h-4 w-4" />
+            {t("addProduct")}
+          </Button>
         }
       />
 
       <Card>
-        <div className="p-4 border-b border-slate-100 flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[200px] max-w-xs">
+        <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+          <div className="relative w-full sm:flex-1 sm:min-w-[200px] sm:max-w-xs">
             <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
             <Input
-              placeholder="Search name, SKU, barcode..."
+              placeholder={t("searchProductPlaceholder")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && loadAll()}
@@ -204,17 +195,17 @@ export default function ProductsPage() {
           <Select
             value={filterCat}
             onChange={(e) => setFilterCat(e.target.value)}
-            className="w-48"
+            className="w-full sm:w-48"
           >
-            <option value="">All Categories</option>
+            <option value="">{t("allCategories")}</option>
             {categories.map((c) => (
               <option key={c._id} value={c._id}>
-                {c.name}
+                {localize(c.name)}
               </option>
             ))}
           </Select>
-          <Button variant="outline" onClick={loadAll}>
-            Apply
+          <Button variant="outline" onClick={() => loadAll()}>
+            {t("apply")}
           </Button>
         </div>
 
@@ -223,65 +214,52 @@ export default function ProductsPage() {
             <LoadingState />
           ) : items.length === 0 ? (
             <EmptyState
-              title="No products found"
-              description="Add wholesale products to start managing purchases, sales, and stock."
-              action={<Button onClick={openAdd}>Add Product</Button>}
+              title={t("noProductsFound")}
+              description={t("noProductsDesc")}
+              action={<Button onClick={openAdd}>{t("addProduct")}</Button>}
             />
           ) : (
             <TableShell>
               <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-100">
                 <tr>
-                  <th className="px-4 py-3">Product / SKU</th>
-                  <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3 text-right">Purchase</th>
-                  <th className="px-4 py-3 text-right">Wholesale</th>
-                  <th className="px-4 py-3 text-right">GST / Cess</th>
-                  <th className="px-4 py-3 text-right">Stock</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-4 py-3">{t("productName")}</th>
+                  <th className="px-4 py-3">{t("category")}</th>
+                  <th className="px-4 py-3 text-right">{t("purchase")}</th>
+                  <th className="px-4 py-3 text-right">{t("sellPrice")}</th>
+                  <th className="px-4 py-3 text-right">{t("mrp")}</th>
+                  <th className="px-4 py-3">{t("status")}</th>
+                  <th className="px-4 py-3 text-right">{t("actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {items.map((p) => {
-                  const isLow = p.currentStock <= p.minStock;
-                  return (
+                {items.map((p) => (
                     <tr key={p._id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900">{p.name}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {p.sku}
-                          {p.hsnCode ? ` • HSN ${p.hsnCode}` : ""}
-                          {p.brandId?.name ? ` • ${p.brandId.name}` : ""}
-                        </div>
+                        <div className="font-semibold text-slate-900">{localize(p.name)}</div>
                       </td>
                       <td className="px-4 py-3 text-slate-600">
-                        <div>{p.categoryId?.name || "—"}</div>
-                        {p.isRegulated && (
-                          <span className="text-[10px] text-amber-600 font-medium">Regulated</span>
-                        )}
+                        <div>{localize(p.categoryId?.name) || "—"}</div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-slate-700">
-                        {formatINR(p.purchasePrice)}
+                        {formatMoney(p.purchasePrice)}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums font-semibold text-slate-900">
-                        {formatINR(p.wholesalePrice)}
+                        {formatMoney(p.wholesalePrice)}
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-slate-600">
-                        {p.taxRate}%{p.cessRate > 0 ? ` + ${p.cessRate}%` : ""}
-                      </td>
-                      <td className="px-4 py-3 text-right tabular-nums">
-                        <span
-                          className={`inline-flex items-center gap-1 font-semibold ${
-                            isLow ? "text-red-600" : "text-slate-800"
-                          }`}
-                        >
-                          {isLow && <AlertTriangle className="h-3 w-3" />}
-                          {p.currentStock} {p.unitName}
-                        </span>
+                      <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                        {p.mrp != null ? formatMoney(p.mrp) : "—"}
                       </td>
                       <td className="px-4 py-3">
-                        <Badge variant={p.status === "ACTIVE" ? "success" : "neutral"}>
-                          {p.status}
+                        <Badge
+                          variant={
+                            p.status === "OUT-OF-STOCK" || p.status === "INACTIVE"
+                              ? "danger"
+                              : "success"
+                          }
+                        >
+                          {p.status === "OUT-OF-STOCK" || p.status === "INACTIVE"
+                            ? t("outOfStock")
+                            : t("inStock")}
                         </Badge>
                       </td>
                       <td className="px-4 py-3 text-right space-x-1">
@@ -298,8 +276,7 @@ export default function ProductsPage() {
                         </Button>
                       </td>
                     </tr>
-                  );
-                })}
+                ))}
               </tbody>
             </TableShell>
           )}
@@ -309,212 +286,108 @@ export default function ProductsPage() {
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? "Edit Product" : "Add Product"}
-        description={
-          editing
-            ? "Note: Stock quantity is managed through Purchases, Sales, and Inventory Adjustments."
-            : "Configure pricing, GST/Cess tax rules, and opening stock."
-        }
-        size="lg"
+        title={editing ? t("editProduct") : t("addProduct")}
+        description={editing ? t("editProductDesc") : t("addProductDesc")}
+        size="md"
       >
         <form onSubmit={handleSave} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2">
-              <Label>Product Name *</Label>
-              <Input
-                required
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="e.g. Premium Paan Masala Carton"
-              />
-            </div>
-            <div>
-              <Label>SKU / Code *</Label>
-              <Input
-                required
-                value={form.sku}
-                onChange={(e) => setForm({ ...form, sku: e.target.value })}
-                placeholder="e.g. PM-101"
-              />
-            </div>
+          <div>
+            <Label>{t("productName")} *</Label>
+            <Input
+              required
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder={t("productNamePlaceholder")}
+            />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <Label>Category *</Label>
+              <Label>{t("category")} *</Label>
               <Select
                 required
                 value={form.categoryId}
                 onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
               >
-                <option value="">Select Category</option>
+                <option value="">{t("selectCategory")}</option>
                 {categories.map((c) => (
                   <option key={c._id} value={c._id}>
-                    {c.name}
+                    {localize(c.name)}
                   </option>
                 ))}
               </Select>
             </div>
             <div>
-              <Label>Brand</Label>
+              <Label>{t("status")}</Label>
               <Select
-                value={form.brandId}
-                onChange={(e) => setForm({ ...form, brandId: e.target.value })}
+                value={form.status}
+                onChange={(e) => setForm({ ...form, status: e.target.value })}
               >
-                <option value="">None</option>
-                {brands.map((b) => (
-                  <option key={b._id} value={b._id}>
-                    {b.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <Label>Primary Unit *</Label>
-              <Select
-                value={form.unitName}
-                onChange={(e) => setForm({ ...form, unitName: e.target.value })}
-              >
-                {UNITS.map((u) => (
-                  <option key={u} value={u}>
-                    {u}
-                  </option>
-                ))}
+                <option value="IN-STOCK">{t("inStock")}</option>
+                <option value="OUT-OF-STOCK">{t("outOfStock")}</option>
               </Select>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <Label>Purchase Price (INR) *</Label>
+              <Label>{t("purchasePriceInr")}</Label>
               <Input
-                type="number"
-                step="0.01"
+                type="text"
+                inputMode="decimal"
                 required
+                placeholder={t("purchasePricePlaceholder")}
                 value={form.purchasePrice}
-                onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/[^0-9.]/g, "");
+                  const parts = raw.split(".");
+                  const clean =
+                    parts.length > 2 ? `${parts[0]}.${parts.slice(1).join("")}` : raw;
+                  setForm({ ...form, purchasePrice: clean });
+                }}
               />
             </div>
             <div>
-              <Label>Wholesale Price (INR) *</Label>
+              <Label>{t("sellPriceInr")}</Label>
               <Input
-                type="number"
-                step="0.01"
+                type="text"
+                inputMode="decimal"
                 required
+                placeholder={t("sellPricePlaceholder")}
                 value={form.wholesalePrice}
-                onChange={(e) => setForm({ ...form, wholesalePrice: e.target.value })}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/[^0-9.]/g, "");
+                  const parts = raw.split(".");
+                  const clean =
+                    parts.length > 2 ? `${parts[0]}.${parts.slice(1).join("")}` : raw;
+                  setForm({ ...form, wholesalePrice: clean });
+                }}
               />
             </div>
             <div>
-              <Label>MRP (optional)</Label>
+              <Label>{t("mrpInr")}</Label>
               <Input
-                type="number"
-                step="0.01"
+                type="text"
+                inputMode="decimal"
                 value={form.mrp}
-                onChange={(e) => setForm({ ...form, mrp: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label>HSN Code</Label>
-              <Input
-                value={form.hsnCode}
-                onChange={(e) => setForm({ ...form, hsnCode: e.target.value })}
-                placeholder="e.g. 2402"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div>
-              <Label>GST Rate (%)</Label>
-              <Select
-                value={form.taxRate}
-                onChange={(e) => setForm({ ...form, taxRate: e.target.value })}
-              >
-                {[0, 5, 12, 18, 28].map((r) => (
-                  <option key={r} value={r}>
-                    {r}%
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <Label>Cess Rate (%)</Label>
-              <Input
-                type="number"
-                step="0.01"
-                value={form.cessRate}
-                onChange={(e) => setForm({ ...form, cessRate: e.target.value })}
-              />
-            </div>
-            {!editing && (
-              <div>
-                <Label>Opening Stock</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={form.currentStock}
-                  onChange={(e) => setForm({ ...form, currentStock: e.target.value })}
-                />
-              </div>
-            )}
-            <div>
-              <Label>Min Stock Alert</Label>
-              <Input
-                type="number"
-                value={form.minStock}
-                onChange={(e) => setForm({ ...form, minStock: e.target.value })}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/[^0-9.]/g, "");
+                  const parts = raw.split(".");
+                  const clean =
+                    parts.length > 2 ? `${parts[0]}.${parts.slice(1).join("")}` : raw;
+                  setForm({ ...form, mrp: clean });
+                }}
+                placeholder={t("optional")}
               />
             </div>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <Label>Default Supplier</Label>
-              <Select
-                value={form.supplierId}
-                onChange={(e) => setForm({ ...form, supplierId: e.target.value })}
-              >
-                <option value="">None</option>
-                {suppliers.map((s) => (
-                  <option key={s._id} value={s._id}>
-                    {s.companyName}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <Label>Barcode</Label>
-              <Input
-                value={form.barcode}
-                onChange={(e) => setForm({ ...form, barcode: e.target.value })}
-              />
-            </div>
-          </div>
-
-          <div>
-            <Label>Description / Compliance Note</Label>
-            <Textarea
-              value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-            />
-          </div>
-
-          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.isRegulated}
-              onChange={(e) => setForm({ ...form, isRegulated: e.target.checked })}
-            />
-            Regulated product (restrict to legally authorized wholesale trade)
-          </label>
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button type="submit" variant="primary" disabled={saving}>
-              {saving ? "Saving..." : editing ? "Update Product" : "Create Product"}
+              {saving ? t("saving") : editing ? t("updateProduct") : t("createProduct")}
             </Button>
           </div>
         </form>
@@ -525,8 +398,8 @@ export default function ProductsPage() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
         loading={saving}
-        message={`Delete product "${deleteTarget?.name}" (${deleteTarget?.sku})?`}
-        confirmText="Delete"
+        message={t("deleteProductConfirm")}
+        confirmText={t("delete")}
       />
     </div>
   );

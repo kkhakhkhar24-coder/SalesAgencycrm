@@ -41,14 +41,14 @@ export function Modal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/45 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/45 backdrop-blur-[2px] transition-opacity">
       <div
         className={cn(
-          "relative w-full rounded-xl bg-white shadow-xl border border-slate-200 max-h-[90vh] flex flex-col",
+          "relative w-full rounded-xl bg-white shadow-xl border border-slate-200 max-h-[92vh] flex flex-col animate-modal-enter",
           widths[size]
         )}
       >
-        <div className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
+        <div className="flex items-start justify-between border-b border-slate-100 px-4 py-3 sm:px-5 sm:py-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">{title}</h2>
             {description && (
@@ -63,7 +63,7 @@ export function Modal({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="overflow-y-auto p-5 flex-1">{children}</div>
+        <div className="overflow-y-auto p-4 sm:p-5 flex-1">{children}</div>
       </div>
     </div>
   );

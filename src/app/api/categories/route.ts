@@ -18,8 +18,8 @@ export async function GET(req: NextRequest) {
       filter.name = { $regex: q, $options: "i" };
     }
     const items = await Category.find(filter)
-      .populate("parentId", "name")
-      .sort({ parentId: 1, name: 1 })
+      .select("name slug")
+      .sort({ name: 1 })
       .lean();
     return NextResponse.json({ items });
   } catch (err) {

@@ -24,7 +24,7 @@ export interface IProduct extends Document {
   minStock: number;
   supplierId?: Types.ObjectId | null;
   description?: string;
-  status: "ACTIVE" | "INACTIVE";
+  status: "IN-STOCK" | "OUT-OF-STOCK";
   taxRate: number; // GST %
   cessRate: number; // Compensation Cess % (e.g. for tobacco/pan masala where applicable)
   hsnCode?: string;
@@ -64,7 +64,7 @@ const ProductSchema = new Schema<IProduct>(
     minStock: { type: Number, required: true, min: 0, default: 10 },
     supplierId: { type: Schema.Types.ObjectId, ref: "Supplier", default: null, index: true },
     description: { type: String, trim: true },
-    status: { type: String, enum: ["ACTIVE", "INACTIVE"], default: "ACTIVE", index: true },
+    status: { type: String, enum: ["IN-STOCK", "OUT-OF-STOCK"], default: "IN-STOCK", index: true },
     taxRate: { type: Number, required: true, min: 0, max: 100, default: 18 },
     cessRate: { type: Number, min: 0, max: 300, default: 0 },
     hsnCode: { type: String, trim: true },
@@ -77,6 +77,11 @@ const ProductSchema = new Schema<IProduct>(
 );
 
 ProductSchema.index({ name: "text", sku: "text", barcode: "text" });
+
+const cachedStatusEnum = (mongoose.models.Product?.schema.path("status") as any)?.enumValues;
+if (cachedStatusEnum?.includes("ACTIVE")) {
+  delete mongoose.models.Product;
+}
 
 export const Product =
   mongoose.models.Product || mongoose.model<IProduct>("Product", ProductSchema);

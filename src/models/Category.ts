@@ -7,7 +7,6 @@ export interface ICategory extends Document {
   image?: string;
   description?: string;
   isRegulated: boolean;
-  status: "ACTIVE" | "INACTIVE";
   createdAt: Date;
   updatedAt: Date;
 }
@@ -20,10 +19,13 @@ const CategorySchema = new Schema<ICategory>(
     image: { type: String, trim: true },
     description: { type: String, trim: true },
     isRegulated: { type: Boolean, default: false },
-    status: { type: String, enum: ["ACTIVE", "INACTIVE"], default: "ACTIVE", index: true },
   },
   { timestamps: true }
 );
+
+if (mongoose.models.Category?.schema.path("status")) {
+  delete mongoose.models.Category;
+}
 
 export const Category =
   mongoose.models.Category || mongoose.model<ICategory>("Category", CategorySchema);

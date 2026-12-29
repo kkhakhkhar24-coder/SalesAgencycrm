@@ -2,27 +2,34 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Eye, CheckCircle2, Trash2 } from "lucide-react";
+import { Plus, Eye, CheckCircle2, Trash2, Printer, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, Badge } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { PageHeader, LoadingState, EmptyState, TableShell } from "@/components/shared/page-helpers";
+import { usePreferences } from "@/components/providers/AppPreferencesProvider";
+import { getCached, setCached, invalidateCache } from "@/lib/utils/clientCache";
 import { formatINR } from "@/lib/calculations/money";
+import { printBill } from "@/lib/utils/printBill";
 import { format } from "date-fns";
 
 export default function SalesPage() {
-  const [items, setItems] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { t, localize, formatMoney, formatDate, formatDigits } = usePreferences();
+  const cachedSales = getCached<any[]>("sales:all") || [];
+  const [items, setItems] = useState<any[]>(cachedSales);
+  const [loading, setLoading] = useState(cachedSales.length === 0);
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  async function load() {
-    setLoading(true);
+  async function load(silent = false) {
+    if (!silent && items.length === 0) setLoading(true);
     try {
       const res = await fetch("/api/sales");
       const data = await res.json();
-      setItems(data.items || []);
+      const next = data.items || [];
+      setItems(next);
+      setCached("sales:all", next);
     } catch {
       toast.error("Failed to load sales");
     } finally {
@@ -31,7 +38,7 @@ export default function SalesPage() {
   }
 
   useEffect(() => {
-    load();
+    load(cachedSales.length > 0);
   }, []);
 
   async function handleFinalize(id: string) {
@@ -41,7 +48,9 @@ export default function SalesPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to finalize sale");
       toast.success("Sale finalized! Stock reduced & GST invoice generated.");
-      load();
+      invalidateCache("sales:");
+      invalidateCache("dashboard");
+      load(true);
     } catch (err: any) {
       toast.error(err.message);
     } finally {
@@ -56,8 +65,10 @@ export default function SalesPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       toast.success("Draft sale deleted");
+      invalidateCache("sales:");
+      invalidateCache("dashboard");
       setDeleteTarget(null);
-      load();
+      load(true);
     } catch (err: any) {
       toast.error(err.message);
     }
@@ -66,13 +77,13 @@ export default function SalesPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Sales & Billing"
-        description="Wholesale sales orders & GST invoices. Stock reduces atomically upon finalization."
+        title={t("salesTitle")}
+        description={t("salesDesc")}
         actions={
           <Link href="/sales/new">
             <Button variant="primary">
               <Plus className="h-4 w-4" />
-              New Sale Invoice
+              {t("newSaleInvoice")}
             </Button>
           </Link>
         }
@@ -84,11 +95,11 @@ export default function SalesPage() {
             <LoadingState />
           ) : items.length === 0 ? (
             <EmptyState
-              title="No sales invoices yet"
-              description="Create a wholesale sales invoice to bill customers and track receivables."
+              title={t("noSalesTitle")}
+              description={t("noSalesDesc")}
               action={
                 <Link href="/sales/new">
-                  <Button>New Sale Invoice</Button>
+                  <Button>{t("newSaleInvoice")}</Button>
                 </Link>
               }
             />
@@ -96,50 +107,50 @@ export default function SalesPage() {
             <TableShell>
               <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 border-b border-slate-100">
                 <tr>
-                  <th className="px-4 py-3">Invoice #</th>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Customer</th>
-                  <th className="px-4 py-3 text-right">Total</th>
-                  <th className="px-4 py-3 text-right">Paid</th>
-                  <th className="px-4 py-3 text-right">Due</th>
-                  <th className="px-4 py-3">Payment</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-4 py-3">{t("date")}</th>
+                  <th className="px-4 py-3">{t("products")}</th>
+                  <th className="px-4 py-3 text-right">{t("qty")}</th>
+                  <th className="px-4 py-3 text-right">{t("rate")}</th>
+                  <th className="px-4 py-3">{t("paymentMethod")}</th>
+                  <th className="px-4 py-3 text-right">{t("total")}</th>
+                  <th className="px-4 py-3">{t("status")}</th>
+                  <th className="px-4 py-3 text-right">{t("actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {items.map((sale) => (
                   <tr key={sale._id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-semibold text-blue-700">
-                      <Link href={`/sales/${sale._id}`}>{sale.invoiceNumber}</Link>
-                    </td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      {format(new Date(sale.invoiceDate), "dd MMM yyyy")}
+                      {formatDate(sale.invoiceDate)}
                     </td>
-                    <td className="px-4 py-3 text-slate-700">
-                      {sale.customerId?.shopName || sale.customerId?.name || "—"}
+                    <td className="px-4 py-3 text-slate-900 font-medium">
+                      <div className="space-y-0.5">
+                        {(sale.items || []).map((it: any, idx: number) => (
+                          <div key={idx}>{localize(it.productName)}</div>
+                        ))}
+                      </div>
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                      {formatINR(sale.grandTotal)}
+                    <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                      <div className="space-y-0.5">
+                        {(sale.items || []).map((it: any, idx: number) => (
+                          <div key={idx}>{formatDigits(it.quantity)}</div>
+                        ))}
+                      </div>
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-emerald-700">
-                      {formatINR(sale.paidAmount)}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-amber-700">
-                      {formatINR(sale.dueAmount)}
+                    <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                      <div className="space-y-0.5">
+                        {(sale.items || []).map((it: any, idx: number) => (
+                          <div key={idx}>{formatMoney(it.rate)}</div>
+                        ))}
+                      </div>
                     </td>
                     <td className="px-4 py-3">
-                      <Badge
-                        variant={
-                          sale.paymentStatus === "PAID"
-                            ? "success"
-                            : sale.paymentStatus === "PARTIAL"
-                            ? "info"
-                            : "neutral"
-                        }
-                      >
-                        {sale.paymentStatus}
+                      <Badge variant="neutral">
+                        {sale.paymentMethod === "UPI" ? t("upi") : t("cash")}
                       </Badge>
+                    </td>
+                    <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                      {formatMoney(sale.grandTotal)}
                     </td>
                     <td className="px-4 py-3">
                       <Badge
@@ -151,21 +162,53 @@ export default function SalesPage() {
                             : "warning"
                         }
                       >
-                        {sale.status}
+                        {sale.status === "FINALIZED"
+                          ? t("finalized")
+                          : sale.status === "CANCELLED"
+                          ? t("cancelled")
+                          : t("draft")}
                       </Badge>
                     </td>
                     <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
                       {sale.status === "DRAFT" && (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={busyId === sale._id}
-                          onClick={() => handleFinalize(sale._id)}
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Finalize
-                        </Button>
+                        <>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={busyId === sale._id}
+                            onClick={() => handleFinalize(sale._id)}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {t("finalize")}
+                          </Button>
+                          <Link href={`/sales/${sale._id}/edit`}>
+                            <Button variant="ghost" size="icon" title="Edit Draft">
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                          </Link>
+                        </>
                       )}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        title="Print Bill"
+                        onClick={() =>
+                          printBill({
+                            date: sale.invoiceDate,
+                            paymentMethod: sale.paymentMethod || "CASH",
+                            grandTotal: sale.grandTotal,
+                            language: (localStorage.getItem("erp_lang") as "en" | "gu") || "en",
+                            items: (sale.items || []).map((it: any) => ({
+                              productName: localize(it.productName),
+                              quantity: it.quantity,
+                              rate: it.rate,
+                              total: it.total,
+                            })),
+                          })
+                        }
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                      </Button>
                       <Link href={`/sales/${sale._id}`}>
                         <Button variant="ghost" size="icon">
                           <Eye className="h-3.5 w-3.5" />
@@ -194,8 +237,8 @@ export default function SalesPage() {
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
-        message={`Delete draft invoice "${deleteTarget?.invoiceNumber}"?`}
-        confirmText="Delete"
+        message={t("deleteSaleConfirm")}
+        confirmText={t("delete")}
       />
     </div>
   );

@@ -27,11 +27,16 @@ export function PageHeader({
   );
 }
 
-export function LoadingState({ label = "Loading records..." }: { label?: string }) {
+export function LoadingState({ label }: { label?: string }) {
   return (
-    <div className="flex items-center justify-center py-16 text-slate-500 gap-2 text-sm">
-      <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-      <span>{label}</span>
+    <div className="p-5 space-y-3 animate-pulse" aria-label={label || "Loading"}>
+      <div className="h-4 w-1/3 rounded bg-slate-200/70" />
+      <div className="space-y-2.5 pt-2">
+        <div className="h-10 w-full rounded-lg bg-slate-100" />
+        <div className="h-10 w-full rounded-lg bg-slate-100" />
+        <div className="h-10 w-full rounded-lg bg-slate-100" />
+        <div className="h-10 w-2/3 rounded-lg bg-slate-100" />
+      </div>
     </div>
   );
 }

@@ -24,7 +24,7 @@ export interface ISaleItem {
 
 export interface ISale extends Document {
   invoiceNumber: string;
-  customerId: Types.ObjectId;
+  customerId?: Types.ObjectId | null;
   invoiceDate: Date;
   dueDate?: Date;
   items: ISaleItem[];
@@ -82,7 +82,7 @@ const SaleItemSchema = new Schema<ISaleItem>(
 const SaleSchema = new Schema<ISale>(
   {
     invoiceNumber: { type: String, required: true, unique: true, index: true },
-    customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true, index: true },
+    customerId: { type: Schema.Types.ObjectId, ref: "Customer", default: null, index: true },
     invoiceDate: { type: Date, required: true, default: Date.now, index: true },
     dueDate: { type: Date },
     items: { type: [SaleItemSchema], required: true },
@@ -121,5 +121,9 @@ const SaleSchema = new Schema<ISale>(
   },
   { timestamps: true }
 );
+
+if (mongoose.models.Sale?.schema.path("customerId")?.isRequired) {
+  delete mongoose.models.Sale;
+}
 
 export const Sale = mongoose.models.Sale || mongoose.model<ISale>("Sale", SaleSchema);

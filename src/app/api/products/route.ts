@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB, withTransaction } from "@/lib/mongodb";
 import { Product } from "@/models/Product";
-import { Inventory } from "@/models/Inventory";
-import { StockMovement } from "@/models/StockMovement";
+import "@/models/Category";
 import { requireApiAuth } from "@/lib/auth";
 import { productSchema } from "@/lib/validations";
 import { handleApiError } from "@/lib/utils/api";
 import { recordAudit } from "@/lib/utils/audit";
+import { getNextSequence } from "@/lib/utils/sequence";
 
 export async function GET(req: NextRequest) {
   const auth = await requireApiAuth();
@@ -38,10 +38,8 @@ export async function GET(req: NextRequest) {
 
     const [items, total] = await Promise.all([
       Product.find(filter)
-        .populate("categoryId", "name isRegulated")
-        .populate("subcategoryId", "name")
-        .populate("brandId", "name")
-        .populate("supplierId", "name companyName")
+        .select("name categoryId purchasePrice wholesalePrice mrp status createdAt")
+        .populate("categoryId", "name")
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -66,53 +64,20 @@ export async function POST(req: NextRequest) {
     const data = productSchema.parse(await req.json());
 
     const created = await withTransaction(async (session) => {
+      const sku = data.sku?.trim()
+        ? data.sku.toUpperCase().trim()
+        : await getNextSequence("PRODUCT", "PRD", session);
+
       const [product] = await Product.create(
         [
           {
             ...data,
-            sku: data.sku.toUpperCase().trim(),
-            barcode: data.barcode || undefined,
-            brandId: data.brandId || null,
-            subcategoryId: data.subcategoryId || null,
-            supplierId: data.supplierId || null,
+            sku,
             mrp: data.mrp ?? undefined,
           },
         ],
         { session: session ?? undefined }
       );
-
-      await Inventory.create(
-        [
-          {
-            productId: product._id,
-            warehouseId: null,
-            quantity: data.currentStock || 0,
-            averageCost: data.purchasePrice || 0,
-          },
-        ],
-        { session: session ?? undefined }
-      );
-
-      if ((data.currentStock || 0) > 0) {
-        await StockMovement.create(
-          [
-            {
-              productId: product._id,
-              previousQty: 0,
-              changedQty: data.currentStock,
-              newQty: data.currentStock,
-              unitCost: data.purchasePrice || 0,
-              movementType: "OPENING",
-              referenceType: "PRODUCT",
-              referenceNumber: product.sku,
-              idempotencyKey: `OPENING_${product._id}`,
-              reason: "Opening stock on product creation",
-              userId: auth.session.userId,
-            },
-          ],
-          { session: session ?? undefined }
-        );
-      }
 
       await recordAudit(
         auth.session,

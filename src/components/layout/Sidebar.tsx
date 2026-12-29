@@ -7,72 +7,39 @@ import {
   LayoutDashboard,
   Package,
   FolderTree,
-  Tags,
-  Boxes,
   ShoppingCart,
-  ShoppingBag,
-  FileText,
-  Users,
-  Truck,
-  Wallet,
-  Receipt,
-  BarChart3,
-  ShieldCheck,
   Settings,
   ChevronLeft,
   ChevronRight,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
+import { usePreferences } from "@/components/providers/AppPreferencesProvider";
 
 interface NavGroup {
-  title: string;
-  items: { label: string; href: string; icon: React.ElementType }[];
+  titleKey: string;
+  items: { labelKey: string; href: string; icon: React.ElementType }[];
 }
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    title: "Overview",
-    items: [{ label: "Dashboard", href: "/dashboard", icon: LayoutDashboard }],
+    titleKey: "overview",
+    items: [{ labelKey: "dashboard", href: "/dashboard", icon: LayoutDashboard }],
   },
   {
-    title: "Catalog",
+    titleKey: "catalog",
     items: [
-      { label: "Products", href: "/products", icon: Package },
-      { label: "Categories", href: "/categories", icon: FolderTree },
-      { label: "Brands", href: "/brands", icon: Tags },
-      { label: "Inventory", href: "/inventory", icon: Boxes },
+      { labelKey: "products", href: "/products", icon: Package },
+      { labelKey: "categories", href: "/categories", icon: FolderTree },
     ],
   },
   {
-    title: "Trade",
-    items: [
-      { label: "Sales", href: "/sales", icon: ShoppingCart },
-      { label: "Purchases", href: "/purchases", icon: ShoppingBag },
-      { label: "Invoices", href: "/invoices", icon: FileText },
-    ],
+    titleKey: "trade",
+    items: [{ labelKey: "sales", href: "/sales", icon: ShoppingCart }],
   },
   {
-    title: "Parties",
-    items: [
-      { label: "Customers", href: "/customers", icon: Users },
-      { label: "Suppliers", href: "/suppliers", icon: Truck },
-    ],
-  },
-  {
-    title: "Finance",
-    items: [
-      { label: "Payments", href: "/payments", icon: Wallet },
-      { label: "Expenses", href: "/expenses", icon: Receipt },
-      { label: "Reports", href: "/reports", icon: BarChart3 },
-    ],
-  },
-  {
-    title: "Administration",
-    items: [
-      { label: "Users & Roles", href: "/users", icon: ShieldCheck },
-      { label: "Settings", href: "/settings", icon: Settings },
-    ],
+    titleKey: "preferences",
+    items: [{ labelKey: "settings", href: "/settings", icon: Settings }],
   },
 ];
 
@@ -88,6 +55,7 @@ export function Sidebar({
   onCloseMobile: () => void;
 }) {
   const pathname = usePathname();
+  const { t } = usePreferences();
 
   const content = (
     <div className="flex h-full flex-col bg-[#0b1628] text-slate-300 border-r border-slate-800/70">
@@ -100,10 +68,10 @@ export function Sidebar({
           {!collapsed && (
             <div className="min-w-0">
               <div className="text-sm font-semibold text-white truncate">
-                Wholesale ERP
+                {t("brandName")}
               </div>
               <div className="text-[10px] text-slate-400 truncate">
-                Trade & GST Suite
+                {t("brandTagline")}
               </div>
             </div>
           )}
@@ -119,15 +87,16 @@ export function Sidebar({
       {/* Nav */}
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
         {NAV_GROUPS.map((group) => (
-          <div key={group.title}>
+          <div key={group.titleKey}>
             {!collapsed && (
               <div className="px-2.5 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                {group.title}
+                {t(group.titleKey)}
               </div>
             )}
             <div className="space-y-0.5">
               {group.items.map((item) => {
                 const Icon = item.icon;
+                const label = t(item.labelKey);
                 const active =
                   pathname === item.href || pathname.startsWith(item.href + "/");
                 return (
@@ -135,7 +104,7 @@ export function Sidebar({
                     key={item.href}
                     href={item.href}
                     onClick={onCloseMobile}
-                    title={collapsed ? item.label : undefined}
+                    title={collapsed ? label : undefined}
                     className={cn(
                       "flex items-center gap-3 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors",
                       active
@@ -144,7 +113,7 @@ export function Sidebar({
                     )}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
-                    {!collapsed && <span className="truncate">{item.label}</span>}
+                    {!collapsed && <span className="truncate">{label}</span>}
                   </Link>
                 );
               })}

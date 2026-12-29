@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB, isValidObjectId } from "@/lib/mongodb";
 import { Product } from "@/models/Product";
-import { StockMovement } from "@/models/StockMovement";
 import { requireApiAuth } from "@/lib/auth";
 import { productSchema } from "@/lib/validations";
 import { handleApiError, AppError } from "@/lib/utils/api";
@@ -17,18 +16,11 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     await connectDB();
 
     const item = await Product.findById(id)
-      .populate("categoryId", "name isRegulated")
-      .populate("brandId", "name")
-      .populate("supplierId", "name companyName")
+      .populate("categoryId", "name")
       .lean();
     if (!item) throw new AppError("Product not found", 404);
 
-    const movements = await StockMovement.find({ productId: id })
-      .sort({ date: -1 })
-      .limit(30)
-      .lean();
-
-    return NextResponse.json({ item, movements });
+    return NextResponse.json({ item });
   } catch (err) {
     return handleApiError(err);
   }
